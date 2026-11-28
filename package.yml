@@ -19,13 +19,13 @@ upstream:
   tag-pattern: '^v(\d+\.\d+\.\d+)$'
   version-template: '{1}'
   versioning: semver
-  version: 8.18.7
+  version: 8.18.8
   artifact:
     url: https://github.com/libvips/libvips/releases/download/v{version}/vips-{version}.tar.xz
     checksums:
       url: https://github.com/libvips/libvips/releases/download/v{version}/vips-{version}.tar.xz.sha256sum
       algorithm: sha256
-    sha256: 5baaead3b0bb20ffdb9e9ff09aa9fda08620923df77b63b436654cb5e0b3bf94
+    sha256: 7871fc98498d90879d866b7de46cb52209dc859de7662dd6f596e7b0ff95014b
   # HEIC and AVIF support. Update these together with the libheif image and
   # the same extras of the imagemagick image. libheif and libde265 publish no
   # checksums or signatures; the hashes are the digests GitHub records for
