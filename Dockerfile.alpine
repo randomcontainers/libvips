@@ -5,10 +5,11 @@ ARG BASE_IMAGE=alpine:3.24
 
 FROM ${BASE_IMAGE} AS build
 SHELL ["/bin/ash", "-euo", "pipefail", "-c"]
-# libheif-dev is not installed: libvips is built against the libheif
-# compiled below.
+# libheif-dev and libjxl-dev are not installed: libvips is built against
+# the libheif and libjxl compiled below.
 RUN apk add --no-cache \
       aom-dev \
+      brotli-dev \
       build-base \
       cfitsio-dev \
       cgif-dev \
@@ -24,7 +25,6 @@ RUN apk add --no-cache \
       libexif-dev \
       libimagequant-dev \
       libjpeg-turbo-dev \
-      libjxl-dev \
       libpng-dev \
       libraw-dev \
       librsvg-dev \
@@ -97,6 +97,54 @@ RUN set -eu; \
       grep -Fq "$lib" /tmp/libheif-needed || { cat /tmp/libheif-needed >&2; echo "libheif does not link $lib" >&2; exit 1; }; \
     done
 
+# Alpine's libjxl 0.11 lacks the decoder hardening of libjxl 0.12 and 0.13,
+# most of which came without a CVE and is not backported, so libjxl is
+# compiled from upstream too, against Alpine's highway, brotli and lcms2.
+# Upstream publishes no source tarball: this is GitHub's archive of the
+# release tag. Only the libraries are built, with the same options as in
+# the imagemagick image.
+ARG LIBJXL_VERSION
+ARG LIBJXL_SHA256
+ADD --checksum=sha256:${LIBJXL_SHA256} https://github.com/libjxl/libjxl/archive/v${LIBJXL_VERSION}/libjxl-${LIBJXL_VERSION}.tar.gz /src/libjxl.tar.gz
+WORKDIR /src/libjxl
+RUN set -eu; \
+    tar -xzf /src/libjxl.tar.gz --strip-components=1; \
+    cmake -S . -B build \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_INSTALL_PREFIX=/usr/local \
+      -DCMAKE_INSTALL_LIBDIR=lib \
+      -DBUILD_SHARED_LIBS=ON \
+      -DBUILD_TESTING=OFF \
+      -DJPEGXL_ENABLE_BENCHMARK=OFF \
+      -DJPEGXL_ENABLE_DEVTOOLS=OFF \
+      -DJPEGXL_ENABLE_DOXYGEN=OFF \
+      -DJPEGXL_ENABLE_EXAMPLES=OFF \
+      -DJPEGXL_ENABLE_FUZZERS=OFF \
+      -DJPEGXL_ENABLE_JNI=OFF \
+      -DJPEGXL_ENABLE_MANPAGES=OFF \
+      -DJPEGXL_ENABLE_OPENEXR=OFF \
+      -DJPEGXL_ENABLE_PLUGINS=OFF \
+      -DJPEGXL_ENABLE_SJPEG=OFF \
+      -DJPEGXL_ENABLE_SKCMS=OFF \
+      -DJPEGXL_ENABLE_TCMALLOC=OFF \
+      -DJPEGXL_ENABLE_TOOLS=OFF \
+      -DJPEGXL_ENABLE_VIEWERS=OFF \
+      -DJPEGXL_FORCE_SYSTEM_BROTLI=ON \
+      -DJPEGXL_FORCE_SYSTEM_HWY=ON \
+      -DJPEGXL_FORCE_SYSTEM_LCMS2=ON \
+      -DJPEGXL_VERSION="${LIBJXL_VERSION}"; \
+    cmake --build build -j"${JOBS:-$(nproc)}"; \
+    cmake --install build --strip; \
+    DESTDIR=/out cmake --install build --strip; \
+    jxl="$(PKG_CONFIG_PATH=/usr/local/lib/pkgconfig pkg-config --modversion libjxl)"; \
+    test "$jxl" = "${LIBJXL_VERSION}" || { echo "libjxl.pc says $jxl, expected ${LIBJXL_VERSION}" >&2; exit 1; }; \
+    so="${LIBJXL_VERSION%.*}"; \
+    scanelf --needed --nobanner --format '%n#p' "/usr/local/lib/libjxl.so.$so" | tr ',' '\n' > /tmp/libjxl-needed; \
+    for lib in "libjxl_cms.so.$so" libhwy.so libbrotlidec.so libbrotlienc.so; do \
+      grep -Fq "$lib" /tmp/libjxl-needed || { cat /tmp/libjxl-needed >&2; echo "libjxl does not link $lib" >&2; exit 1; }; \
+    done; \
+    scanelf --needed --nobanner --format '%n#p' "/usr/local/lib/libjxl_cms.so.$so" | grep -Fq liblcms2.so
+
 ARG VERSION
 ARG SOURCE_SHA256
 ADD --checksum=sha256:${SOURCE_SHA256} https://github.com/libvips/libvips/releases/download/v${VERSION}/vips-${VERSION}.tar.xz /src/
@@ -161,8 +209,10 @@ RUN set -- \
 # The meson options above leave nothing to chance, but the libraries libvips
 # links and the formats it registers are checked here too.
 RUN scanelf --needed --nobanner --format '%n#p' /out/usr/local/lib/libvips.so.42 | tr ',' '\n' > /tmp/libvips-needed; \
-    grep -Fq libheif.so.1 /tmp/libvips-needed \
-      || { cat /tmp/libvips-needed >&2; echo "libvips.so.42 does not link libheif.so.1" >&2; exit 1; }; \
+    for lib in libheif.so.1 "libjxl.so.${LIBJXL_VERSION%.*}" "libjxl_threads.so.${LIBJXL_VERSION%.*}"; do \
+      grep -Fqx "$lib" /tmp/libvips-needed \
+        || { cat /tmp/libvips-needed >&2; echo "libvips.so.42 does not link $lib" >&2; exit 1; }; \
+    done; \
     bins="$(find /out/usr/local/bin -mindepth 1 -exec basename {} \; | LC_ALL=C sort | tr '\n' ' ')"; \
     test "$bins" = 'vips vipsedit vipsheader vipsthumbnail ' || { echo "unexpected programs: $bins" >&2; exit 1; }; \
     export LD_LIBRARY_PATH=/out/usr/local/lib; \
@@ -211,12 +261,15 @@ RUN --mount=type=bind,source=runtime-deps.alpine,target=/tmp/runtime-deps.extra 
     } > "$meta/licenses/COPYING.radiance"; \
     cp /src/libde265/COPYING "$meta/licenses/COPYING.libde265"; \
     cp /src/libheif/COPYING "$meta/licenses/COPYING.libheif"; \
+    cp /src/libjxl/LICENSE "$meta/licenses/LICENSE.libjxl"; \
+    cp /src/libjxl/PATENTS "$meta/licenses/PATENTS.libjxl"; \
     for f in "$meta"/licenses/*; do test -s "$f"; done; \
     echo "${VERSION}" > "$meta/version"; \
     printf '%s\n' \
       "https://github.com/libvips/libvips/releases/download/v${VERSION}/vips-${VERSION}.tar.xz" \
       "https://github.com/strukturag/libde265/releases/download/v${LIBDE265_VERSION}/libde265-${LIBDE265_VERSION}.tar.gz" \
       "https://github.com/strukturag/libheif/releases/download/v${LIBHEIF_VERSION}/libheif-${LIBHEIF_VERSION}.tar.gz" \
+      "https://github.com/libjxl/libjxl/archive/v${LIBJXL_VERSION}/libjxl-${LIBJXL_VERSION}.tar.gz" \
       "https://github.com/randomcontainers/libvips/releases/tag/v${VERSION}" \
       > "$meta/source"; \
     { \
@@ -225,6 +278,7 @@ RUN --mount=type=bind,source=runtime-deps.alpine,target=/tmp/runtime-deps.extra 
       echo "libvips: ${VERSION} sha256:${SOURCE_SHA256}"; \
       echo "libde265: ${LIBDE265_VERSION} sha256:${LIBDE265_SHA256}"; \
       echo "libheif: ${LIBHEIF_VERSION} sha256:${LIBHEIF_SHA256}"; \
+      echo "libjxl: ${LIBJXL_VERSION} sha256:${LIBJXL_SHA256}"; \
       echo "meson: $(cat /tmp/meson-options)"; \
       LD_LIBRARY_PATH=/out/usr/local/lib /out/usr/local/bin/vips --vips-config; \
     } > "$meta/buildinfo"; \
@@ -234,8 +288,8 @@ RUN --mount=type=bind,source=runtime-deps.alpine,target=/tmp/runtime-deps.extra 
     done < /tmp/needed > /tmp/elf-deps; \
     test -s /tmp/elf-deps; \
     sort -u /tmp/elf-deps /tmp/runtime-deps.extra > "$meta/runtime-deps"; \
-    if grep -E '^(so:)?lib(heif|de265)' "$meta/runtime-deps"; then \
-      echo "runtime-deps must not pull in the distro's libheif or libde265" >&2; exit 1; \
+    if grep -E '^(so:)?lib(heif|de265|jxl)' "$meta/runtime-deps"; then \
+      echo "runtime-deps must not pull in the distro's libheif, libde265 or libjxl" >&2; exit 1; \
     fi
 
 FROM ${BASE_IMAGE} AS slim

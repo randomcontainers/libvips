@@ -5,11 +5,12 @@ homepage: https://www.libvips.org/
 # libvips is under the LGPL. It contains libnsgif (MIT), code from Radiance
 # under the Radiance Software License 2.0 (the same text as
 # BSD-3-Clause-LBNL) and 1.0, and ICC profiles under CC0 or in the public
-# domain. libheif and libde265 are under the LGPL 3. libvips links
+# domain. libheif and libde265 are under the LGPL 3, libjxl under
+# BSD-3-Clause. libvips links
 # libimagequant (GPL-3.0-or-later) and FFTW (GPL-2.0-or-later) from the
 # distro, and libheif links the distro's x265 (GPL-2.0-or-later), so the
 # binaries as a whole are under GPL-3.0-or-later.
-license: LGPL-2.1-or-later AND MIT AND BSD-3-Clause-LBNL AND LicenseRef-Radiance-1.0 AND CC0-1.0 AND LicenseRef-Public-Domain AND LGPL-3.0-or-later AND GPL-2.0-or-later AND GPL-3.0-or-later
+license: LGPL-2.1-or-later AND MIT AND BSD-3-Clause-LBNL AND LicenseRef-Radiance-1.0 AND CC0-1.0 AND LicenseRef-Public-Domain AND LGPL-3.0-or-later AND BSD-3-Clause AND GPL-2.0-or-later AND GPL-3.0-or-later
 source-release: true
 upstream:
   source: github-release
@@ -26,10 +27,13 @@ upstream:
       url: https://github.com/libvips/libvips/releases/download/v{version}/vips-{version}.tar.xz.sha256sum
       algorithm: sha256
     sha256: a2eb91459bd12bbe25c5a76e186efb410f56291bec4b8939a40f80228c153464
-  # HEIC and AVIF support. Update these together with the libheif image and
-  # the same extras of the imagemagick image. libheif and libde265 publish no
-  # checksums or signatures; the hashes are the digests GitHub records for
-  # the release assets.
+  # HEIC and AVIF support from libde265 and libheif, JPEG XL support from
+  # libjxl. Update libde265 and libheif together with the libheif image and
+  # the same extras of the imagemagick image, and libjxl together with
+  # imagemagick's. libheif and libde265 publish no checksums or signatures;
+  # their hashes are the digests GitHub records for the release assets.
+  # libjxl publishes no source tarball: its hash is that of GitHub's archive
+  # of the release tag, checked file by file against the tagged commit.
   extra-artifacts:
     libde265:
       version: 1.1.3
@@ -39,6 +43,10 @@ upstream:
       version: 1.23.6
       url: https://github.com/strukturag/libheif/releases/download/v{version}/libheif-{version}.tar.gz
       sha256: 4484346dc5995319dbc11e3a1c35d0a2ec46511ce370900869337fd2c7033125
+    libjxl:
+      version: 0.13.0
+      url: https://github.com/libjxl/libjxl/archive/v{version}/libjxl-{version}.tar.gz
+      sha256: 24d18c9af2d1f5a17730b3f8d3f70a5c16e5ac303f5d9d5fe9dc00cf7ca82af2
 image:
   entrypoint: [vips]
   cmd: [--help]
@@ -105,6 +113,23 @@ test:
     for lib in libheif.so.1 libde265.so.0; do
       grep -Fq "$lib => /usr/local/lib/$lib " vips-libs.txt || { cat vips-libs.txt >&2; exit 1; }
     done
+  - |
+    # libjxl is compiled into /usr/local/lib too, and libvips must load that
+    # copy. On Ubuntu the image also has the distro's libjxl, which the
+    # gdk-pixbuf loaders behind librsvg use.
+    jxl="$(sed -n 's/^libjxl: \([0-9.]*\) .*/\1/p' /usr/local/share/randomcontainers/libvips/buildinfo)"
+    test -n "$jxl" || { echo "buildinfo has no libjxl line" >&2; exit 1; }
+    ldd /usr/local/lib/libvips.so.42 > vips-libs.txt
+    for lib in "libjxl.so.${jxl%.*}" "libjxl_threads.so.${jxl%.*}" "libjxl_cms.so.${jxl%.*}"; do
+      grep -Fq "$lib => /usr/local/lib/$lib " vips-libs.txt || { cat vips-libs.txt >&2; exit 1; }
+    done
+    # A lossless round trip must give back every pixel.
+    vips identity ramp.v
+    vips jxlsave ramp.v ramp.jxl --lossless
+    vips copy ramp.jxl back.v
+    vips relational ramp.v back.v same.v equal
+    vips min same.v > min.txt
+    awk '{ exit !($1 == 255) }' min.txt || { echo "ramp.jxl differs from ramp.v: min $(cat min.txt)" >&2; exit 1; }
   - |
     same() { [ "$1" = "$2" ] || { echo "$3: got '$1', expected '$2'" >&2; exit 1; }; }
     vips black big.v 600 400 --bands 3
