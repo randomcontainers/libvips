@@ -100,8 +100,12 @@ test:
     vips getpoint blue.png 32 24 > blue.txt
     awk '{ exit !($1 < 26 && $3 > 229) }' blue.txt || { echo "blue.png is not blue: $(cat blue.txt)" >&2; exit 1; }
     # Saving as .heic needs an HEVC encoder, here x265 in libheif. The file
-    # is read back and must still be blue after the lossy round trip.
-    vips copy blue.png rt.heic
+    # is read back and must still be blue after the lossy round trip. The
+    # source has no CICP data: a PNG carries RGB matrix coefficients, which
+    # make heifsave write 4:4:4 (brand heix) since libvips 8.19.
+    vips black black.v 64 48 --bands 3
+    vips linear black.v solid.v '1 1 1' '0 0 255' --uchar
+    vips copy solid.v rt.heic
     same "$(head -c 12 rt.heic | tail -c 8)" ftypheic 'brand of rt.heic'
     same "$(vipsheader -f width rt.heic) $(vipsheader -f height rt.heic)" '64 48' 'size of rt.heic'
     VIPS_BLOCK_UNTRUSTED=1 vips copy rt.heic rt.png
