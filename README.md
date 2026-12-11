@@ -1,6 +1,6 @@
 # libvips
 
-Container images with [libvips](https://www.libvips.org/), the image processing library, and its command-line tools: `vips` runs any libvips operation from the shell, `vipsthumbnail` makes thumbnails, and `vipsheader` prints the size, format and metadata of an image. libvips handles very large images in little memory because it streams them in small pieces through a pipeline of operations. It is compiled here from the upstream release on Ubuntu and Alpine, together with libheif and the HEVC decoder libde265, for `linux/amd64` and `linux/arm64`, and the images are rebuilt when libvips publishes a release and when the base image changes.
+Container images with [libvips](https://www.libvips.org/), the image processing library, and its command-line tools: `vips` runs any libvips operation from the shell, `vipsthumbnail` makes thumbnails, and `vipsheader` prints the size, format and metadata of an image. libvips handles very large images in little memory because it streams them in small pieces through a pipeline of operations. It is compiled here from the upstream release on Ubuntu and Alpine, together with libheif, the HEVC decoder libde265 and the JPEG XL library libjxl, for `linux/amd64` and `linux/arm64`, and the images are rebuilt when libvips publishes a release and when the base image changes.
 
 This is an unofficial build, not affiliated with or endorsed by the libvips project. Report problems with the image in this repository and libvips bugs [upstream](https://github.com/libvips/libvips/issues).
 
@@ -58,9 +58,9 @@ Save options go in square brackets after the output name, as in `[Q=80,keep=none
 | Analyze | yes | no | built-in |
 | Deep Zoom, Zoomify, Google Maps and IIIF tile pyramids | no | yes | built-in, libarchive for zip output |
 
-libvips also uses Little CMS for ICC color management, libexif for EXIF metadata, FFTW for Fourier transforms (`fwfft`, `invfft`, `freqmult`), Highway for SIMD code, and Pango, fontconfig and the DejaVu fonts for `vips text`. Every library except libheif and libde265 is the Ubuntu or Alpine package. The distro libde265 packages lack upstream security fixes, so libde265 and libheif are compiled here from their upstream releases, with the codecs built into libheif: libde265 and dav1d for decoding, x265 and aom for encoding.
+libvips also uses Little CMS for ICC color management, libexif for EXIF metadata, FFTW for Fourier transforms (`fwfft`, `invfft`, `freqmult`), Highway for SIMD code, and Pango, fontconfig and the DejaVu fonts for `vips text`. Every library except libheif, libde265 and libjxl is the Ubuntu or Alpine package. The distro libde265 packages lack upstream security fixes, so libde265 and libheif are compiled here from their upstream releases, with the codecs built into libheif: libde265 and dav1d for decoding, x265 and aom for encoding. Both distros ship libjxl 0.11, which lacks the decoder hardening of libjxl 0.12 and 0.13, so libjxl is compiled here as well, against the distro's Highway, brotli and Little CMS.
 
-Not included: PDF loading (Poppler or PDFium), ImageMagick and GraphicsMagick formats, OpenSlide whole-slide images, Matlab and NIfTI files, Ultra HDR JPEG, the C++ API, GObject introspection data and the C headers. The meson options, the libheif and libde265 versions and the output of `vips --vips-config` are in `/usr/local/share/randomcontainers/libvips/buildinfo`.
+Not included: PDF loading (Poppler or PDFium), ImageMagick and GraphicsMagick formats, OpenSlide whole-slide images, Matlab and NIfTI files, Ultra HDR JPEG, the C++ API, GObject introspection data and the C headers. The meson options, the libheif, libde265 and libjxl versions and the output of `vips --vips-config` are in `/usr/local/share/randomcontainers/libvips/buildinfo`.
 
 ## Default or slim
 
@@ -134,7 +134,7 @@ USER 1000:1000
 
 On Alpine, start from `slim-alpine` and use `apk add --no-cache parallel`. Fonts installed the same way are available to `vips text` through fontconfig. The entrypoint is `["tini", "--", "vips"]`; set your own `ENTRYPOINT` if your image runs something else. To pick up new libvips releases and base image fixes, let Dependabot or Renovate update the digest in your `FROM` line.
 
-Everything the image adds is under `/usr/local`. `/usr/local/share/randomcontainers/libvips/` holds the version, the source URLs, the build options, the license files and `runtime-deps`, the list of distro packages the tools need at run time. The [ImageMagick](https://github.com/randomcontainers/imagemagick) and [libheif](https://github.com/randomcontainers/libheif) images have their own builds of libheif and libde265 at the same paths, so build on one of these images instead of copying one into another.
+Everything the image adds is under `/usr/local`. `/usr/local/share/randomcontainers/libvips/` holds the version, the source URLs, the build options, the license files and `runtime-deps`, the list of distro packages the tools need at run time. The [ImageMagick](https://github.com/randomcontainers/imagemagick) image has its own builds of libheif, libde265 and libjxl, and the [libheif](https://github.com/randomcontainers/libheif) image of libheif and libde265, at the same paths, so build on one of these images instead of copying one into another.
 
 ## Verifying
 
@@ -160,9 +160,9 @@ Each platform image also carries an SPDX SBOM that lists every distro package wi
 docker buildx imagetools inspect ghcr.io/randomcontainers/libvips:latest --format '{{ json .SBOM }}'
 ```
 
-libvips, libheif and libde265 are compiled here, so they are not in the SBOM and image scanners do not check them. Their versions are in `/usr/local/share/randomcontainers/libvips/buildinfo`. The Ubuntu image also contains Ubuntu's `libheif1` package, which librsvg pulls in through gdk-pixbuf and its glycin image loaders, and scanners report its advisories. libvips does not load it: its RUNPATH makes it load the libheif in `/usr/local/lib`.
+libvips, libheif, libde265 and libjxl are compiled here, so they are not in the SBOM and image scanners do not check them. Their versions are in `/usr/local/share/randomcontainers/libvips/buildinfo`. The Ubuntu image also contains Ubuntu's `libheif1` and `libjxl0.11` packages, which librsvg pulls in through gdk-pixbuf and its glycin image loaders, and scanners report their advisories. libvips loads neither: its RUNPATH makes it load the libheif and libjxl in `/usr/local/lib`. The glycin loaders run as separate processes and use the distro copies.
 
-The build downloads `vips-<version>.tar.xz` from the libvips release on GitHub and the libheif and libde265 archives from theirs, and checks each one against the SHA-256 recorded in `package.yml` before compiling.
+The build downloads `vips-<version>.tar.xz` from the libvips release on GitHub, the libheif and libde265 archives from theirs, and GitHub's archive of the libjxl release tag, since libjxl attaches no source archive. It checks each one against the SHA-256 recorded in `package.yml` before compiling.
 
 ## Updates
 
@@ -170,7 +170,7 @@ The project checks the releases of [libvips/libvips](https://github.com/libvips/
 
 The images of the current version are also rebuilt when the Ubuntu or Alpine base image changes and at least every 7 days, so distro security fixes reach the current tags.
 
-libheif and libde265 are pinned to a version in `package.yml` and do not follow their upstream releases automatically. Updating one is a commit to `package.yml`, which rebuilds the images of the current libvips version.
+libheif, libde265 and libjxl are pinned to a version in `package.yml` and do not follow their upstream releases automatically. Updating one is a commit to `package.yml`, which rebuilds the images of the current libvips version.
 
 ## Building
 
@@ -182,10 +182,12 @@ docker build -f Dockerfile.ubuntu --target slim \
   --build-arg LIBDE265_SHA256=<sha256> \
   --build-arg LIBHEIF_VERSION=<version> \
   --build-arg LIBHEIF_SHA256=<sha256> \
+  --build-arg LIBJXL_VERSION=<version> \
+  --build-arg LIBJXL_SHA256=<sha256> \
   -t libvips:local .
 ```
 
-The `LIBDE265_*` and `LIBHEIF_*` values are the `version` and `sha256` of the `extra-artifacts` entries in `package.yml`. Use `Dockerfile.alpine` for the Alpine image. `--build-arg JOBS=<n>` limits the number of parallel compile jobs.
+The `LIBDE265_*`, `LIBHEIF_*` and `LIBJXL_*` values are the `version` and `sha256` of the `extra-artifacts` entries in `package.yml`. Use `Dockerfile.alpine` for the Alpine image. `--build-arg JOBS=<n>` limits the number of parallel compile jobs.
 
 ## Licenses
 
@@ -196,11 +198,11 @@ libvips is licensed under the GNU Lesser General Public License, version 2.1 or 
 - CC0-1.0: the built-in sRGB, Display P3 and grey ICC profiles.
 - Public domain: the built-in CMYK profile ("Chemical proof" by Graeme W. Gill) and the Analyze header definitions.
 
-libheif and libde265 are licensed under the GNU Lesser General Public License, version 3 or later (LGPL-3.0-or-later). libvips also links libimagequant, licensed under the GNU General Public License, version 3 or later, and FFTW, licensed under version 2 or later. libheif links the HEVC encoder x265, also licensed under version 2 or later. All three come from the distro, so the libvips programs and library in the image are distributed under GPL-3.0-or-later, together with the notices of the licenses listed above. The image's license label is `LGPL-2.1-or-later AND MIT AND BSD-3-Clause-LBNL AND LicenseRef-Radiance-1.0 AND CC0-1.0 AND LicenseRef-Public-Domain AND LGPL-3.0-or-later AND GPL-2.0-or-later AND GPL-3.0-or-later`, where the two `LicenseRef-` entries stand for the Radiance Software License 1.0 and the public-domain parts. The license files are in `/usr/local/share/randomcontainers/libvips/licenses/`: libvips' `LICENSE`, the files named above, `COPYING.libheif` and `COPYING.libde265`. The other libraries and the fonts from Ubuntu or Alpine keep their own licenses, for example BSD-2-Clause for aom and dav1d and the DejaVu font license. The SBOM lists them.
+libheif and libde265 are licensed under the GNU Lesser General Public License, version 3 or later (LGPL-3.0-or-later), and libjxl under the BSD 3-Clause license. libvips also links libimagequant, licensed under the GNU General Public License, version 3 or later, and FFTW, licensed under version 2 or later. libheif links the HEVC encoder x265, also licensed under version 2 or later. All three come from the distro, so the libvips programs and library in the image are distributed under GPL-3.0-or-later, together with the notices of the licenses listed above. The image's license label is `LGPL-2.1-or-later AND MIT AND BSD-3-Clause-LBNL AND LicenseRef-Radiance-1.0 AND CC0-1.0 AND LicenseRef-Public-Domain AND LGPL-3.0-or-later AND BSD-3-Clause AND GPL-2.0-or-later AND GPL-3.0-or-later`, where the two `LicenseRef-` entries stand for the Radiance Software License 1.0 and the public-domain parts. The license files are in `/usr/local/share/randomcontainers/libvips/licenses/`: libvips' `LICENSE`, the files named above, `COPYING.libheif`, `COPYING.libde265`, `LICENSE.libjxl` and `PATENTS.libjxl`, the patent grant Google gives with libjxl. The other libraries and the fonts from Ubuntu or Alpine keep their own licenses, for example BSD-2-Clause for aom and dav1d and the DejaVu font license. The SBOM lists them.
 
 The corresponding source for each image:
 
-- libvips, libheif and libde265: every libvips version has a GitHub release in this repository, named `v<version>`, with the exact `vips-<version>.tar.xz`, `libheif-<version>.tar.gz` and `libde265-<version>.tar.gz` that were compiled. The build applies no patches. `/usr/local/share/randomcontainers/libvips/source` lists that release and the download URLs of the three archives. When libheif or libde265 is updated, the release also keeps the archive of the earlier version.
+- libvips, libheif, libde265 and libjxl: every libvips version has a GitHub release in this repository, named `v<version>`, with the exact `vips-<version>.tar.xz`, `libheif-<version>.tar.gz`, `libde265-<version>.tar.gz` and `libjxl-<version>.tar.gz` that were compiled. The build applies no patches. `/usr/local/share/randomcontainers/libvips/source` lists that release and the download URLs of the four archives. When libheif, libde265 or libjxl is updated, the release also keeps the archive of the earlier version.
 - Build scripts: this repository at the commit in the image's `org.opencontainers.image.revision` label. The Dockerfiles hold every meson and CMake option.
 - Ubuntu packages: the source packages on [Launchpad](https://launchpad.net/ubuntu) for the versions listed in the SBOM. `apt-get source <package>=<version>` fetches a version that is still in the Ubuntu archive.
 - Alpine packages: Alpine has no source packages. For the versions listed in the SBOM, the source is the APKBUILD and patches in [aports](https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.24-stable), branch `3.24-stable`, and the archives on [distfiles.alpinelinux.org](https://distfiles.alpinelinux.org/distfiles/v3.24/).
